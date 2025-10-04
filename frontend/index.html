@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>AreaSOS - Emergency SOS</title>
+
+  <!-- Bootstrap CSS -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" />
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+
+  <!-- Socket.io -->
+  <script src="https://cdn.socket.io/4.7.1/socket.io.min.js"></script>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+  <style>
+    body {
+      background-image: url('https://as1.ftcdn.net/v2/jpg/02/24/00/82/1000_F_224008270_eg7ncOhOCCzpzFnVzJMhJbirM6JX3ukX.jpg');
+      background-repeat: no-repeat;
+      background-position: center top;
+      background-size: cover;
+      background-attachment: fixed;
+      background-color: transparent;
+      font-family: Arial, sans-serif;
+      color: #333;
+    }
+    .highlight-heading {
+      color: #d6336c;
+      font-weight: 900;
+      font-size: 3rem;
+      text-align: center;
+      text-shadow: 2px 2px 4px #bbb;
+      margin-bottom: 30px;
+    }
+    .bg-light {
+      background-color: rgba(255, 255, 255, 0.6) !important;
+    }
+    #map {
+      height: 400px !important;
+      width: 85% !important;
+      margin: 40px auto 20px auto !important;
+      background-color: rgba(255, 255, 255, 0.4) !important;
+      box-shadow: 0 4px 12px rgba(214, 51, 108, 0.5);
+      border-radius: 10px;
+      border: 2px solid #d6336c;
+    }
+    #helpersList, #sosRequestsList {
+      width: 75%;
+      margin-left: 20%;
+      background-color: rgba(255, 255, 255, 0.6);
+      padding: 15px;
+      border-radius: 10px;
+      box-shadow: 0 3px 6px rgba(214, 51, 108, 0.3);
+      margin-bottom: 20px;
+    }
+    button, input, select {
+      box-shadow: none !important;
+    }
+    .container > .row > .col-md-6:first-child {
+      padding-left: 15px;
+      padding-right: 40px;
+    }
+    button.btn {
+      margin-bottom: 15px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container mt-4">
+    <h1 class="highlight-heading">AreaSOS - Emergency SOS System</h1>
+    <div class="row">
+      <div class="col-md-6">
+
+        <!-- Login Section -->
+        <div id="loginSection" class="mb-4 p-3 border rounded bg-light">
+          <h4>Login</h4>
+          <select id="roleSelect" class="form-select mb-2">
+            <option value="volunteer">Volunteer</option>
+            <option value="hospital">Hospital</option>
+          </select>
+          <input type="text" id="nameInput" placeholder="Enter your name" class="form-control mb-2" />
+          <button onclick="loginHelper()" class="btn btn-primary w-100">Login</button>
+          <p id="loginStatus" class="mt-2 text-success"></p>
+        </div>
+
+        <!-- Register Volunteer -->
+        <div id="volunteerRegSection" class="mb-4 p-3 border rounded bg-light">
+          <h4>Register Volunteer</h4>
+          <input type="text" id="volunteerName" placeholder="Volunteer Name" class="form-control mb-2" />
+          <input type="text" id="volunteerContact" placeholder="Contact Number" class="form-control mb-2" />
+          <button onclick="registerVolunteer()" class="btn btn-success w-100">Register Volunteer</button>
+          <p id="volunteerRegStatus" class="mt-2 text-success"></p>
+        </div>
+
+        <!-- Register Hospital -->
+        <div id="hospitalRegSection" class="mb-4 p-3 border rounded bg-light">
+          <h4>Register Hospital</h4>
+          <input type="text" id="hospitalName" placeholder="Hospital Name" class="form-control mb-2" />
+          <input type="text" id="hospitalContact" placeholder="Contact Number" class="form-control mb-2" />
+          <button onclick="registerHospital()" class="btn btn-info w-100">Register Hospital</button>
+          <p id="hospitalRegStatus" class="mt-2 text-success"></p>
+        </div>
+
+        <!-- SOS Button -->
+        <button onclick="sendSOS()" class="btn btn-danger w-100 mb-3">Click for SOS</button>
+        <p id="status"></p>
+
+        <!-- Toggle Helpers Button -->
+        <button id="toggleHelpersBtn" onclick="toggleHelpers()" class="btn btn-secondary w-100 mb-3">Show Volunteers & Hospitals</button>
+        <div id="helpersList" class="rounded p-3" style="display:none;"></div>
+
+      </div>
+      <div class="col-md-6">
+
+        <!-- Map Card -->
+        <div class="card mb-3 bg-light">
+          <div class="card-body">
+            <h5 class="card-title">Map View</h5>
+            <div id="map"></div>
+          </div>
+        </div>
+
+        <!-- SOS Requests Card -->
+        <div class="card bg-light">
+          <div class="card-body">
+            <h5 class="card-title">Pending SOS Requests</h5>
+            <div id="sosRequestsList"></div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+<script>
+  const socket = io('http://localhost:3000');
+  let currentHelper = null;
+  let map = L.map('map').setView([28.6139, 77.2090], 12);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap contributors'
+  }).addTo(map);
+
+  let markers = { sos: {}, volunteers: {}, hospitals: {} };
+
+  function addOrUpdateMarker(type, id, lat, lng, popupText) {
+    if (markers[type][id]) {
+      markers[type][id].setLatLng([lat, lng]);
+    } else {
+      markers[type][id] = L.marker([lat, lng]).addTo(map).bindPopup(popupText);
+    }
+  }
+
+  function loadHelpers() {
+    fetch('http://localhost:3000/helpers')
+      .then(res => res.json())
+      .then(data => {
+        let html = '<h3>Volunteers</h3><ul>';
+        data.volunteers.forEach(v => {
+          html += `<li>${v.name} (${v.contact})</li>`;
+        });
+        html += '</ul><h3>Hospitals</h3><ul>';
+        data.hospitals.forEach(h => {
+          html += `<li>${h.name} (${h.contact})</li>`;
+        });
+        html += '</ul>';
+        document.getElementById('helpersList').innerHTML = html;
+      })
+      .catch(err => {
+        document.getElementById('helpersList').innerHTML = '<p style="color:red;">Failed to load data!</p>';
+        console.error('Error:', err);
+      });
+  }
+
+  function toggleHelpers() {
+    const helpersDiv = document.getElementById('helpersList');
+    const btn = document.getElementById('toggleHelpersBtn');
+    if (helpersDiv.style.display === 'none' || !helpersDiv.style.display) {
+      loadHelpers();
+      helpersDiv.style.display = 'block';
+      btn.innerText = 'Hide Volunteers & Hospitals';
+    } else {
+      helpersDiv.style.display = 'none';
+      btn.innerText = 'Show Volunteers & Hospitals';
+    }
+  }
+
+  function loadHelpersOnMap() {
+    fetch('http://localhost:3000/helpers')
+      .then(res => res.json())
+      .then(data => {
+        data.volunteers.forEach(v => {
+          if (v.latitude && v.longitude) {
+            addOrUpdateMarker('volunteers', v.id, v.latitude, v.longitude, `Volunteer: ${v.name}`);
+          }
+        });
+        data.hospitals.forEach(h => {
+          if (h.latitude && h.longitude) {
+            addOrUpdateMarker('hospitals', h.id, h.latitude, h.longitude, `Hospital: ${h.name}`);
+          }
+        });
+      });
+  }
+
+  function loadSOSRequestsOnMap() {
+    fetch('http://localhost:3000/sos-requests')
+      .then(res => res.json())
+      .then(data => {
+        data.forEach(r => {
+          addOrUpdateMarker('sos', r.id, r.latitude, r.longitude, `SOS Request ID: ${r.id}`);
+        });
+      });
+  }
+
+  window.onload = function () {
+    loadHelpersOnMap();
+    loadSOSRequestsOnMap();
+    loadHelpers();
+    loadSOSRequests();
+  };
+
+  function loginHelper() {
+    const role = document.getElementById('roleSelect').value;
+    const name = document.getElementById('nameInput').value.trim();
+    fetch('http://localhost:3000/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role, name })
+    })
+    .then(res => res.json())
+    .then(data => {
+      if (data.success) {
+        currentHelper = data;
+        document.getElementById('loginStatus').innerText = `Welcome, ${data.name}`;
+      } else {
+        document.getElementById('loginStatus').innerText = 'Login failed!';
+      }
+    });
+  }
+
+  function registerVolunteer() {
+    const name = document.getElementById('volunteerName').value.trim();
+    const contact = document.getElementById('volunteerContact').value.trim();
+    fetch('http://localhost:3000/register-volunteer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, contact })
+    })
+    .then(res => res.json())
+    .then(data => {
+      document.getElementById('volunteerRegStatus').innerText = data.success ? `Registered ${data.volunteer.name}` : 'Register failed';
+      loadHelpers();
+      loadHelpersOnMap();
+    });
+  }
+
+  function registerHospital() {
+    const name = document.getElementById('hospitalName').value.trim();
+    const contact = document.getElementById('hospitalContact').value.trim();
+    fetch('http://localhost:3000/register-hospital', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, contact })
+    })
+    .then(res => res.json())
+    .then(data => {
+      document.getElementById('hospitalRegStatus').innerText = data.success ? `Registered ${data.hospital.name}` : 'Register failed';
+      loadHelpers();
+      loadHelpersOnMap();
+    });
+  }
+
+  function sendSOS() {
+    const status = document.getElementById('status');
+    status.innerText = 'Fetching location...';
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(pos => {
+        fetch('http://localhost:3000/sos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ latitude: pos.coords.latitude, longitude: pos.coords.longitude })
+        })
+        .then(res => res.json())
+        .then(() => {
+          status.innerText = 'SOS sent!';
+          loadSOSRequestsOnMap();
+          loadSOSRequests();
+        });
+      },
+        err => { status.innerText = 'Location error: ' + err.message; });
+    } else {
+      status.innerText = 'Geolocation not supported.';
+    }
+  }
+
+  function loadSOSRequests() {
+    fetch('http://localhost:3000/sos-requests')
+      .then(res => res.json())
+      .then(data => {
+        if (!data.length) {
+          document.getElementById('sosRequestsList').innerHTML = '<p>No pending SOS requests</p>';
+          return;
+        }
+        let html = '<ul>';
+        data.forEach(r => {
+          html += `<li>ID: ${r.id} Location: (${r.latitude.toFixed(4)}, ${r.longitude.toFixed(4)}) 
+                <button class="btn btn-sm btn-success ms-2" onclick="acceptRequest(${r.id})">Accept</button></li>`;
+        });
+        html += '</ul>';
+        document.getElementById('sosRequestsList').innerHTML = html;
+      });
+  }
+
+  function acceptRequest(id) {
+    if (!currentHelper) {
+      alert('Please login first.');
+      return;
+    }
+    fetch(`http://localhost:3000/accept/${id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ helperId: currentHelper.id }),
+    })
+      .then(res => res.json())
+      .then(data => {
+        alert(data.message);
+        loadSOSRequests();
+        loadSOSRequestsOnMap();
+      });
+  }
+
+  socket.on('newSOS', () => {
+    alert('Nayi SOS request aayi hai!');
+    loadSOSRequests();
+    loadSOSRequestsOnMap();
+  });
+
+  socket.on('requestAccepted', () => {
+    alert('SOS request accept kar di gayi hai!');
+    loadSOSRequests();
+    loadSOSRequestsOnMap();
+  });
+
+  socket.on('updatedHelpers', () => {
+    alert('Volunteers ya Hospitals ki list update hui hai!');
+    loadHelpers();
+    loadHelpersOnMap();
+  });
+</script>
+</body>
+</html>
